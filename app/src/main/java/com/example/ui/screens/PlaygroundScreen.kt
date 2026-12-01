@@ -54,6 +54,7 @@ fun PlaygroundScreen(
     
     var editingRegisterName by remember { mutableStateOf<String?>(null) }
     var editingRegisterValue by remember { mutableStateOf("") }
+    var challengeFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     val coroutineScope = rememberCoroutineScope()
     var activeTab by remember { mutableStateOf("registers") }
@@ -163,6 +164,7 @@ fun PlaygroundScreen(
                 activeLineIndex = cpuState.ip,
                 breakpoints = breakpoints,
                 onToggleBreakpoint = { viewModel.toggleBreakpoint(it) },
+                architecture = currentArch,
                 height = 250.dp,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -245,6 +247,54 @@ fun PlaygroundScreen(
                 }
             }
 
+            // PANEL 2B: Context-Aware AI Diagnosis & Challenge Auto-Grader Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(TerminalDarkGray.copy(alpha = 0.7f))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = { viewModel.askAiToDiagnoseState() },
+                    shape = RoundedCornerShape(4.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.height(26.dp)
+                ) {
+                    Text("DIAGNOSE STEP", color = CyberCyan, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                }
+                OutlinedButton(
+                    onClick = { challengeFeedback = viewModel.gradePlaygroundChallenge("EAX", 15) },
+                    shape = RoundedCornerShape(4.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.height(26.dp)
+                ) {
+                    Text("VERIFY EAX=15", color = NeonGreen, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                }
+                OutlinedButton(
+                    onClick = { viewModel.askAiForChallengeHint("Make EAX equal 15") },
+                    shape = RoundedCornerShape(4.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.height(26.dp)
+                ) {
+                    Text("HINT", color = AlertOrange, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                }
+            }
+
+            challengeFeedback?.let { (passed, msg) ->
+                Text(
+                    text = msg,
+                    color = if (passed) NeonGreen else BrightPink,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (passed) NeonGreen.copy(alpha = 0.1f) else BrightPink.copy(alpha = 0.1f))
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+
             // PANEL 3: Running Step Explanation Console
             Box(
                 modifier = Modifier
@@ -278,6 +328,24 @@ fun PlaygroundScreen(
                             lineHeight = 16.sp,
                             fontFamily = FontFamily.Monospace
                         )
+                        if (cpuState.consoleOutput.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "SYSCALL STDOUT:",
+                                color = NeonGreen,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            cpuState.consoleOutput.forEach { line ->
+                                Text(
+                                    text = "> $line",
+                                    color = CyberCyan,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -348,59 +416,7 @@ fun PlaygroundScreen(
                     
                     "stack" -> {
                         // Call stack visualization
-                        if (cpuState.stack.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(180.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.Default.LayersClear, "Stack Empty", tint = MutedText, modifier = Modifier.size(28.dp))
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text("Memory Call Stack Empty", color = MutedText, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                                    Text("Push registers onto the stack to inspect frames", color = MutedText, fontSize = 10.sp)
-                                }
-                            }
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(200.dp),
-                                reverseLayout = true
-                            ) {
-                                items(cpuState.stack.asReversed()) { valOnStack ->
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 4.dp)
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(TerminalDarkGray)
-                                            .border(1.dp, CyberCyan.copy(alpha = 0.3f), RoundedCornerShape(4.dp))
-                                            .padding(10.dp)
-                                    ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(
-                                                text = "[SP + OFFSET]",
-                                                color = CyberCyan,
-                                                fontSize = 11.sp,
-                                                fontFamily = FontFamily.Monospace
-                                            )
-                                            Text(
-                                                text = "VAL: $valOnStack (0x${valOnStack.toString(16).uppercase()})",
-                                                color = PureWhite,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp,
-                                                fontFamily = FontFamily.Monospace
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        CallStackVisualizer(cpuState = cpuState)
                     }
 
                     "canvas" -> {

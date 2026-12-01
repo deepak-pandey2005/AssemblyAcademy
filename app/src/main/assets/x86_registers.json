@@ -1,0 +1,82 @@
+[
+  {
+    "name64": "RAX",
+    "name32": "EAX",
+    "name16": "AX",
+    "nameHigh8": "AH",
+    "nameLow8": "AL",
+    "primaryRole": "Accumulator / Function Return Value",
+    "callingConvention": "Volatile / Caller-Saved",
+    "preserveRule": "Caller saves if value needed across call"
+  },
+  {
+    "name64": "RBX",
+    "name32": "EBX",
+    "name16": "BX",
+    "nameHigh8": "BH",
+    "nameLow8": "BL",
+    "primaryRole": "Base Register (pointer to data structures)",
+    "callingConvention": "Non-Volatile / Callee-Saved",
+    "preserveRule": "Must be preserved across function calls"
+  },
+  {
+    "name64": "RCX",
+    "name32": "ECX",
+    "name16": "CX",
+    "nameHigh8": "CH",
+    "nameLow8": "CL",
+    "primaryRole": "Counter (loops, bit shifts) / 4th arg in Win64",
+    "callingConvention": "Volatile / Caller-Saved",
+    "preserveRule": "Caller saves if value needed across call"
+  },
+  {
+    "name64": "RDX",
+    "name32": "EDX",
+    "name16": "DX",
+    "nameHigh8": "DH",
+    "nameLow8": "DL",
+    "primaryRole": "Data Register (I/O, multiply/divide overflow)",
+    "callingConvention": "Volatile / Caller-Saved",
+    "preserveRule": "3rd parameter in System V AMD64 ABI"
+  },
+  {
+    "name64": "RSI",
+    "name32": "ESI",
+    "name16": "SI",
+    "nameHigh8": null,
+    "nameLow8": "SIL",
+    "primaryRole": "Source Index (string copy, 2nd function argument)",
+    "callingConvention": "Volatile / Caller-Saved (System V)",
+    "preserveRule": "Used as source pointer in string operations"
+  },
+  {
+    "name64": "RDI",
+    "name32": "EDI",
+    "name16": "DI",
+    "nameHigh8": null,
+    "nameLow8": "DIL",
+    "primaryRole": "Destination Index (1st function argument in Linux)",
+    "callingConvention": "Volatile / Caller-Saved (System V)",
+    "preserveRule": "Used as destination pointer in string ops"
+  },
+  {
+    "name64": "RBP",
+    "name32": "EBP",
+    "name16": "BP",
+    "nameHigh8": null,
+    "nameLow8": "BPL",
+    "primaryRole": "Base Pointer (Stack frame anchor for local vars)",
+    "callingConvention": "Non-Volatile / Callee-Saved",
+    "preserveRule": "Must restore to original value before RET"
+  },
+  {
+    "name64": "RSP",
+    "name32": "ESP",
+    "name16": "SP",
+    "nameHigh8": null,
+    "nameLow8": "SPL",
+    "primaryRole": "Stack Pointer (Points to top of hardware stack)",
+    "callingConvention": "Hardware Stack Pointer",
+    "preserveRule": "Maintained automatically by PUSH, POP, CALL, RET"
+  }
+]

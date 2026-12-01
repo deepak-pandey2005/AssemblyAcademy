@@ -46,6 +46,8 @@ fun LessonsScreen(
     onOpenTutorialLesson: (Lesson) -> Unit = {},
     onOpenSiliconLab: () -> Unit = {},
     onOpenX86Dashboard: () -> Unit = {},
+    onOpenCompilerLab: () -> Unit = {},
+    onOpenCacheDrills: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val selectedArch by viewModel.selectedArchitecture.collectAsState()
@@ -135,6 +137,31 @@ fun LessonsScreen(
                     color = MutedText,
                     fontSize = 13.sp
                 )
+                Spacer(modifier = Modifier.height(10.dp))
+                val totalTopicsForArch = chapters.sumOf { it.topics.size }.coerceAtLeast(1)
+                val progressFraction = (completedCountForArch.toFloat() / totalTopicsForArch).coerceIn(0f, 1f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LinearProgressIndicator(
+                        progress = { progressFraction },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                        color = NeonGreen,
+                        trackColor = TerminalLightGray
+                    )
+                    Text(
+                        text = "$completedCountForArch/$totalTopicsForArch",
+                        color = MutedText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
             }
         }
 
@@ -308,6 +335,92 @@ fun LessonsScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            // --- Compiler Explorer, Pipeline & Challenges Banner ---
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clickable { onOpenCompilerLab() },
+                    colors = CardDefaults.cardColors(containerColor = TerminalDarkGray),
+                    border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "COMPILER, PIPELINE & CHALLENGES",
+                                color = CyberCyan,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "C-to-Assembly Explorer, 5-Stage Pipeline & XP Puzzles",
+                                color = PureWhite,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Open Compiler Lab",
+                            tint = CyberCyan
+                        )
+                    }
+                }
+            }
+
+            // --- L1 Cache, Speed Drill & ISA Reference Banner ---
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clickable { onOpenCacheDrills() },
+                    colors = CardDefaults.cardColors(containerColor = TerminalDarkGray),
+                    border = BorderStroke(1.dp, AlertOrange.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "L1 CACHE, SPEED DRILL & ISA REF",
+                                color = AlertOrange,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Cache Hit/Miss Lab, 60s Flag Drills & Opcode Lookup",
+                                color = PureWhite,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Open Cache & Drills",
+                            tint = AlertOrange
+                        )
                     }
                 }
             }

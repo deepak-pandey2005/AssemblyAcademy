@@ -9,6 +9,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import com.example.simulator.NativeX86Bridge
 
 /**
  * Syntax color palette for x86 Assembly mnemonics, registers, directives, and literals.
@@ -121,8 +122,13 @@ object X86SyntaxHighlighter {
     private val LABEL_DECL_PATTERN = Regex("^([a-zA-Z_.$][a-zA-Z0-9_.$]*):")
     private val TOKEN_DELIMITERS = Regex("([ \t\r\n,:\\[\\]+*()\\-~;])")
 
+    private val nativeLexerBridge: NativeX86Bridge? by lazy {
+        if (NativeX86Bridge.isNativeAvailable) NativeX86Bridge() else null
+    }
+
     /**
      * Highlights an assembly source code string into an AnnotatedString with custom syntax styles.
+     * Uses the C++20 native lexer via JNI on Android devices, with a Kotlin fallback for JVM unit tests.
      */
     fun highlight(
         text: String,
@@ -131,6 +137,15 @@ object X86SyntaxHighlighter {
         return buildAnnotatedString {
             append(text)
             if (text.isEmpty()) return@buildAnnotatedString
+
+            val bridge = nativeLexerBridge
+            if (bridge != null && NativeX86Bridge.isNativeAvailable) {
+                val packed = bridge.tokenize(text)
+                if (packed.isNotEmpty()) {
+                    applyNativeTokens(this, packed, text.length, theme)
+                    return@buildAnnotatedString
+                }
+            }
 
             var lineStartIndex = 0
             val lines = text.split("\n")
@@ -360,6 +375,37 @@ object X86SyntaxHighlighter {
                     end = tokenEnd
                 )
             }
+        }
+    }
+
+    private fun applyNativeTokens(
+        builder: AnnotatedString.Builder,
+        packed: IntArray,
+        textLength: Int,
+        theme: X86SyntaxTheme
+    ) {
+        var i = 0
+        while (i + 2 < packed.size) {
+            val start = packed[i].coerceIn(0, textLength)
+            val end = (start + packed[i + 1]).coerceIn(start, textLength)
+            val type = packed[i + 2]
+            if (end > start) {
+                val style = when (type) {
+                    1 -> SpanStyle(color = theme.mnemonicColor, fontWeight = FontWeight.Bold)
+                    2 -> SpanStyle(color = theme.registerColor, fontWeight = FontWeight.Bold)
+                    3 -> SpanStyle(color = theme.numberColor, fontWeight = FontWeight.Medium)
+                    4 -> SpanStyle(color = theme.commentColor, fontStyle = FontStyle.Italic)
+                    5 -> SpanStyle(color = theme.labelColor, fontWeight = FontWeight.Bold)
+                    6 -> SpanStyle(color = theme.directiveColor, fontWeight = FontWeight.SemiBold)
+                    7 -> SpanStyle(color = theme.stringColor)
+                    8 -> SpanStyle(color = theme.bracketColor, fontWeight = FontWeight.Bold)
+                    else -> null
+                }
+                if (style != null) {
+                    builder.addStyle(style, start = start, end = end)
+                }
+            }
+            i += 3
         }
     }
 

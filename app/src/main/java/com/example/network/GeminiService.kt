@@ -95,25 +95,10 @@ object GeminiService {
             - Speak directly and encouragement-focused. Avoid long preambles.
         """.trimIndent()
 
-        val request = GenerateContentRequest(
-            contents = listOf(Content(parts = listOf(Part(text = prompt))))
-        )
-
-        try {
-            val response = RetrofitClient.service.generateContent(apiKey, request)
-            response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text 
-                ?: "No response from AI Tutor. Please check your assembly code and try again!"
-        } catch (e: Exception) {
-            "AI Tutor unavailable: ${e.localizedMessage ?: "Network connection error"}. Please ensure you have configured your GEMINI_API_KEY."
-        }
+        sendPrompt(prompt)
     }
 
     suspend fun troubleshootCode(code: String, errorMsg: String, architecture: Architecture): String = withContext(Dispatchers.IO) {
-        val apiKey = BuildConfig.GEMINI_API_KEY
-        if (apiKey.isEmpty() || apiKey == "MY_GEMINI_API_KEY") {
-            return@withContext "AI Tutor offline. Enter a real Gemini API Key in AI Studio Secrets to unlock the AI tutor!"
-        }
-
         val prompt = """
             You are "Prof. Assembly", an elite, friendly computer architect and Assembly language tutor.
             The user is running code on the simulator and encountered an error.
@@ -132,16 +117,78 @@ object GeminiService {
             3. Short encouraging advice.
         """.trimIndent()
 
+        sendPrompt(prompt)
+    }
+
+    suspend fun diagnoseState(
+        code: String,
+        architecture: Architecture,
+        ip: Int,
+        registers: Map<String, Int>,
+        flags: Map<String, Boolean>,
+        lastAction: String
+    ): String = withContext(Dispatchers.IO) {
+        val regSummary = registers.entries.joinToString(", ") { "${it.key}=0x${it.value.toString(16).uppercase()}" }
+        val flagSummary = flags.entries.joinToString(", ") { "${it.key}=${if (it.value) 1 else 0}" }
+        val prompt = """
+            You are "Prof. Assembly", an interactive CPU debugger tutor.
+            Architecture: ${architecture.displayName}
+            Current Line (IP): ${ip + 1}
+            Last Simulator Action: $lastAction
+            Registers: $regSummary
+            Flags: $flagSummary
+            
+            Code:
+            ```assembly
+            $code
+            ```
+            
+            Explain concisely:
+            1. What just happened to the registers and flags.
+            2. What the next instruction at line ${ip + 1} will do (e.g., whether a conditional branch will be taken).
+            3. One quick debugging tip.
+        """.trimIndent()
+
+        sendPrompt(prompt)
+    }
+
+    suspend fun getChallengeHint(
+        challengeGoal: String,
+        code: String,
+        architecture: Architecture
+    ): String = withContext(Dispatchers.IO) {
+        val prompt = """
+            You are "Prof. Assembly". The student is solving an assembly challenge.
+            Architecture: ${architecture.displayName}
+            Goal: $challengeGoal
+            
+            Student's Current Attempt:
+            ```assembly
+            $code
+            ```
+            
+            Give ONE concise, Socratic hint that nudges them in the right direction WITHOUT giving away the complete solution.
+        """.trimIndent()
+
+        sendPrompt(prompt)
+    }
+
+    private suspend fun sendPrompt(prompt: String): String {
+        val apiKey = BuildConfig.GEMINI_API_KEY
+        if (apiKey.isEmpty() || apiKey == "MY_GEMINI_API_KEY") {
+            return "AI Tutor offline. Enter a real Gemini API Key in AI Studio Secrets to unlock the AI tutor!"
+        }
+
         val request = GenerateContentRequest(
             contents = listOf(Content(parts = listOf(Part(text = prompt))))
         )
 
-        try {
+        return try {
             val response = RetrofitClient.service.generateContent(apiKey, request)
-            response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text 
-                ?: "No response from AI Tutor."
+            response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
+                ?: "No response from AI Tutor. Please check your assembly code and try again!"
         } catch (e: Exception) {
-            "AI Tutor unavailable: ${e.localizedMessage ?: "Network connection error"}."
+            "AI Tutor unavailable: ${e.localizedMessage ?: "Network connection error"}. Please ensure you have configured your GEMINI_API_KEY."
         }
     }
 }

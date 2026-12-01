@@ -21,7 +21,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import android.content.Intent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,6 +67,8 @@ fun ProfileScreen(
     }
 
     var showBuildGuide by remember { mutableStateOf(false) }
+    val isDarkTheme by ThemePreferences.isDarkTheme.collectAsState()
+    val context = LocalContext.current
 
     Column(
         modifier = modifier
@@ -86,21 +90,34 @@ fun ProfileScreen(
                 }
                 .padding(horizontal = 20.dp, vertical = 22.dp)
         ) {
-            Column {
-                Text(
-                    text = "ACADEMY STATUS & ARCHIVES",
-                    color = PureWhite,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    letterSpacing = 1.5.sp
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Manage your custom source codes and verify engineering ranks.",
-                    color = MutedText,
-                    fontSize = 12.sp
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ACADEMY STATUS & ARCHIVES",
+                        color = PureWhite,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 1.5.sp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Manage your custom source codes and verify engineering ranks.",
+                        color = MutedText,
+                        fontSize = 12.sp
+                    )
+                }
+                IconButton(onClick = { ThemePreferences.toggle() }) {
+                    Icon(
+                        imageVector = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
+                        contentDescription = "Toggle Theme",
+                        tint = CyberCyan
+                    )
+                }
             }
         }
 
@@ -352,6 +369,20 @@ fun ProfileScreen(
                                         imageVector = Icons.Default.PlayArrow,
                                         contentDescription = "Run",
                                         tint = CyberCyan
+                                    )
+                                }
+                                IconButton(onClick = {
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "${program.title}.asm")
+                                        putExtra(Intent.EXTRA_TEXT, program.code)
+                                    }
+                                    context.startActivity(Intent.createChooser(sendIntent, "Export .asm"))
+                                }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Share,
+                                        contentDescription = "Share .asm",
+                                        tint = NeonGreen
                                     )
                                 }
                                 IconButton(onClick = { viewModel.deleteProgram(program.id) }) {

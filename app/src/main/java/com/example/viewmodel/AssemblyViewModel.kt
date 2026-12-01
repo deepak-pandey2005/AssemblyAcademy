@@ -14,6 +14,7 @@ import com.example.model.Topic
 import com.example.network.GeminiService
 import com.example.simulator.AssemblySimulator
 import com.example.simulator.CpuState
+import com.example.simulator.NativeX86Bridge
 import com.example.simulator.X86RegisterStateManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -445,6 +446,70 @@ class AssemblyViewModel(application: Application) : AndroidViewModel(application
             val result = GeminiService.explainCode(code, arch)
             _aiTutorResponse.value = result
             _aiTutorLoading.value = false
+        }
+    }
+
+    fun askAiToDiagnoseState() {
+        val code = _playgroundCode.value
+        val arch = _selectedArchitecture.value
+        val state = _cpuState.value
+        if (code.isBlank()) return
+
+        _aiTutorLoading.value = true
+        _aiTutorResponse.value = null
+
+        viewModelScope.launch {
+            val result = GeminiService.diagnoseState(
+                code = code,
+                architecture = arch,
+                ip = state.ip,
+                registers = state.registers,
+                flags = state.flags,
+                lastAction = state.explanation
+            )
+            _aiTutorResponse.value = result
+            _aiTutorLoading.value = false
+        }
+    }
+
+    fun askAiForChallengeHint(challengeGoal: String) {
+        val code = _playgroundCode.value
+        val arch = _selectedArchitecture.value
+
+        _aiTutorLoading.value = true
+        _aiTutorResponse.value = null
+
+        viewModelScope.launch {
+            val result = GeminiService.getChallengeHint(challengeGoal, code, arch)
+            _aiTutorResponse.value = result
+            _aiTutorLoading.value = false
+        }
+    }
+
+    /**
+     * Grades the current playground program against an expected register value.
+     * Uses the C++20 native challenge grader via JNI on Android, with a Kotlin fallback on JVM.
+     */
+    fun gradePlaygroundChallenge(expectedReg: String, expectedVal: Int): Pair<Boolean, String> {
+        val lines = _playgroundCode.value.lines()
+        if (NativeX86Bridge.isNativeAvailable) {
+            val nativeRes = NativeX86Bridge().use { bridge ->
+                bridge.gradeX86Challenge(lines, expectedReg, expectedVal)
+            }
+            if (nativeRes != null) return nativeRes
+        }
+
+        var state = AssemblySimulator.createInitialState(_selectedArchitecture.value)
+        var steps = 0
+        while (steps < 500 && state.ip in lines.indices) {
+            state = AssemblySimulator.executeStep(state, lines)
+            steps++
+        }
+        val actual = state.registers[expectedReg.uppercase()] ?: 0
+        return if (actual == expectedVal) {
+            true to "Challenge passed in $steps steps!"
+        } else {
+            false to "Expected $expectedReg = $expectedVal, but got $actual."
         }
     }
 

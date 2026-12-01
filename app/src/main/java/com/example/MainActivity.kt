@@ -27,12 +27,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
 import com.example.ui.screens.LessonsScreen
 import com.example.ui.screens.PlaygroundScreen
 import com.example.ui.screens.ProfileScreen
@@ -57,8 +66,18 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MyApplicationTheme {
-                var currentRoute by remember { mutableStateOf("syllabus") }
+                val navController = rememberNavController()
+                val backStackEntry by navController.currentBackStackEntryAsState()
+                val currentRoute = backStackEntry?.destination?.route ?: "syllabus"
                 var activeTutorialLesson by remember { mutableStateOf<com.example.model.Lesson?>(null) }
+
+                fun navigateToTab(route: String) {
+                    navController.navigate(route) {
+                        popUpTo(navController.graph.startDestinationId) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
                 
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
@@ -72,7 +91,7 @@ class MainActivity : ComponentActivity() {
                             // Syllabus Navigation
                             NavigationBarItem(
                                 selected = currentRoute == "syllabus" || currentRoute == "study" || currentRoute == "x86_curriculum" || currentRoute == "interactive_tutorial",
-                                onClick = { currentRoute = "syllabus" },
+                                onClick = { navigateToTab("syllabus") },
                                 label = {
                                     Text(
                                         "SYLLABUS",
@@ -99,7 +118,7 @@ class MainActivity : ComponentActivity() {
                             // Silicon Register Lab Navigation
                             NavigationBarItem(
                                 selected = currentRoute == "silicon_lab",
-                                onClick = { currentRoute = "silicon_lab" },
+                                onClick = { navigateToTab("silicon_lab") },
                                 label = {
                                     Text(
                                         "SILICON LAB",
@@ -126,7 +145,7 @@ class MainActivity : ComponentActivity() {
                             // Playground Debugger Navigation
                             NavigationBarItem(
                                 selected = currentRoute == "sandbox",
-                                onClick = { currentRoute = "sandbox" },
+                                onClick = { navigateToTab("sandbox") },
                                 label = {
                                     Text(
                                         "DEBUGGER",
@@ -153,7 +172,7 @@ class MainActivity : ComponentActivity() {
                             // Profile Navigation
                             NavigationBarItem(
                                 selected = currentRoute == "profile",
-                                onClick = { currentRoute = "profile" },
+                                onClick = { navigateToTab("profile") },
                                 label = {
                                     Text(
                                         "LIBRARY",
@@ -184,95 +203,129 @@ class MainActivity : ComponentActivity() {
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
-                        when (currentRoute) {
-                            "syllabus" -> {
+                        NavHost(
+                            navController = navController,
+                            startDestination = "syllabus",
+                            enterTransition = { fadeIn(animationSpec = tween(180)) },
+                            exitTransition = { fadeOut(animationSpec = tween(150)) },
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            composable("syllabus") {
                                 LessonsScreen(
                                     viewModel = viewModel,
                                     onTopicSelected = { topic ->
                                         viewModel.selectTopic(topic)
-                                        currentRoute = "study"
+                                        navController.navigate("study")
                                     },
                                     onOpenX86Curriculum = {
-                                        currentRoute = "x86_curriculum"
+                                        navController.navigate("x86_curriculum")
                                     },
                                     onOpenTutorialLesson = { lesson ->
                                         activeTutorialLesson = lesson
-                                        currentRoute = "interactive_tutorial"
+                                        navController.navigate("interactive_tutorial")
                                     },
                                     onOpenSiliconLab = {
-                                        currentRoute = "silicon_lab"
+                                        navigateToTab("silicon_lab")
                                     },
                                     onOpenX86Dashboard = {
-                                        currentRoute = "x86_dashboard"
+                                        navController.navigate("x86_dashboard")
+                                    },
+                                    onOpenCompilerLab = {
+                                        navController.navigate("compiler_lab")
+                                    },
+                                    onOpenCacheDrills = {
+                                        navController.navigate("cache_drills")
                                     }
                                 )
                             }
-                            "x86_dashboard" -> {
+                            composable("cache_drills") {
+                                com.example.ui.screens.CacheAndDrillsScreen(
+                                    viewModel = viewModel,
+                                    onBack = { navController.popBackStack() },
+                                    onLaunchInDebugger = { code, arch ->
+                                        viewModel.updatePlaygroundCode(code)
+                                        viewModel.resetCpu(arch)
+                                        navigateToTab("sandbox")
+                                    }
+                                )
+                            }
+                            composable("compiler_lab") {
+                                com.example.ui.screens.CompilerAndPipelineScreen(
+                                    viewModel = viewModel,
+                                    onBack = { navController.popBackStack() },
+                                    onLaunchInDebugger = { code, arch ->
+                                        viewModel.updatePlaygroundCode(code)
+                                        viewModel.resetCpu(arch)
+                                        navigateToTab("sandbox")
+                                    }
+                                )
+                            }
+                            composable("x86_dashboard") {
                                 X86ReactiveDashboardScreen(
                                     viewModel = viewModel,
-                                    onNavigateBack = { currentRoute = "syllabus" },
+                                    onNavigateBack = { navController.popBackStack() },
                                     onLaunchInDebugger = { code ->
                                         viewModel.updatePlaygroundCode(code)
                                         viewModel.resetCpu(com.example.model.Architecture.X86)
-                                        currentRoute = "sandbox"
+                                        navigateToTab("sandbox")
                                     }
                                 )
                             }
-                            "silicon_lab" -> {
+                            composable("silicon_lab") {
                                 SiliconRegisterLabScreen(
                                     viewModel = viewModel,
                                     onNavigateToDebugger = { code ->
                                         viewModel.updatePlaygroundCode(code)
                                         viewModel.resetCpu(com.example.model.Architecture.X86)
-                                        currentRoute = "sandbox"
+                                        navigateToTab("sandbox")
                                     }
                                 )
                             }
-                            "x86_curriculum" -> {
+                            composable("x86_curriculum") {
                                 com.example.ui.screens.X86CurriculumComponent(
                                     viewModel = viewModel,
-                                    onBack = { currentRoute = "syllabus" },
+                                    onBack = { navController.popBackStack() },
                                     onLaunchSandboxWithCode = { code ->
                                         viewModel.updatePlaygroundCode(code)
                                         viewModel.resetCpu(com.example.model.Architecture.X86)
-                                        currentRoute = "sandbox"
+                                        navigateToTab("sandbox")
                                     }
                                 )
                             }
-                            "interactive_tutorial" -> {
+                            composable("interactive_tutorial") {
                                 val tutorial = activeTutorialLesson ?: com.example.model.X86TutorialLessons.LESSONS.first()
                                 com.example.ui.screens.InteractiveLessonTutorialLayout(
                                     lesson = tutorial,
                                     viewModel = viewModel,
-                                    onBack = { currentRoute = "syllabus" },
+                                    onBack = { navController.popBackStack() },
                                     onNextLesson = { next -> activeTutorialLesson = next },
                                     onPreviousLesson = { prev -> activeTutorialLesson = prev },
                                     onOpenInSandbox = { code ->
                                         viewModel.updatePlaygroundCode(code)
                                         viewModel.resetCpu(com.example.model.Architecture.X86)
-                                        currentRoute = "sandbox"
+                                        navigateToTab("sandbox")
                                     }
                                 )
                             }
-                            "study" -> {
+                            composable("study") {
                                 StudyScreen(
                                     viewModel = viewModel,
-                                    onBack = { currentRoute = "syllabus" },
-                                    onLaunchSandbox = { currentRoute = "sandbox" }
+                                    onBack = { navController.popBackStack() },
+                                    onLaunchSandbox = { navigateToTab("sandbox") }
                                 )
                             }
-                            "sandbox" -> {
+                            composable("sandbox") {
                                 PlaygroundScreen(
                                     viewModel = viewModel,
-                                    onOpenReactiveDashboard = { currentRoute = "x86_dashboard" }
+                                    onOpenReactiveDashboard = { navController.navigate("x86_dashboard") }
                                 )
                             }
-                            "profile" -> {
+                            composable("profile") {
                                 ProfileScreen(
                                     viewModel = viewModel,
                                     onLoadProgram = { program ->
                                         viewModel.loadUserProgram(program)
-                                        currentRoute = "sandbox"
+                                        navigateToTab("sandbox")
                                     }
                                 )
                             }

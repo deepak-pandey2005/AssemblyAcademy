@@ -272,6 +272,30 @@ class X86RegisterStateManager(
     private val _watchpointAlert = MutableStateFlow<String?>(null)
     val watchpointAlert: StateFlow<String?> = _watchpointAlert.asStateFlow()
 
+    private val nativeBridge: NativeX86Bridge? by lazy {
+        if (NativeX86Bridge.isNativeAvailable) NativeX86Bridge() else null
+    }
+
+    private fun syncSnapshotFromNative() {
+        val bridge = nativeBridge ?: return
+        if (!bridge.isReady) return
+        val cur = _state.value
+        _state.value = cur.copy(
+            eax = bridge.getRegister("EAX"),
+            ebx = bridge.getRegister("EBX"),
+            ecx = bridge.getRegister("ECX"),
+            edx = bridge.getRegister("EDX"),
+            esi = bridge.getRegister("ESI"),
+            edi = bridge.getRegister("EDI"),
+            ebp = bridge.getRegister("EBP"),
+            esp = bridge.getRegister("ESP"),
+            eip = bridge.getRegister("EIP"),
+            eflags = bridge.getEflags(),
+            cycleCount = bridge.getCycleCount(),
+            lastAction = bridge.getLastAction().ifEmpty { cur.lastAction }
+        )
+    }
+
     /**
      * Primary mutator for any x86 register name (32-bit, 16-bit, or 8-bit).
      * Handles hardware-accurate sub-register propagation and aliases.
@@ -780,6 +804,7 @@ class X86RegisterStateManager(
 
     fun undo() {
         if (undoStack.isNotEmpty()) {
+            nativeBridge?.undo()
             redoStack.add(_state.value)
             val prev = undoStack.removeAt(undoStack.size - 1)
             _state.value = prev.copy(lastAction = "Undo State Restoration")
@@ -790,6 +815,7 @@ class X86RegisterStateManager(
 
     fun redo() {
         if (redoStack.isNotEmpty()) {
+            nativeBridge?.redo()
             undoStack.add(_state.value)
             val next = redoStack.removeAt(redoStack.size - 1)
             _state.value = next.copy(lastAction = "Redo State Restoration")
@@ -800,6 +826,7 @@ class X86RegisterStateManager(
 
     fun reset() {
         saveSnapshotForUndo()
+        nativeBridge?.reset()
         _state.value = X86RegisterSnapshot(
             cycleCount = _state.value.cycleCount + 1,
             lastAction = "Central Registers Reset to IA-32 Defaults"

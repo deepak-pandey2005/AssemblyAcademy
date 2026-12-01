@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.example.model.Architecture
+import com.example.simulator.NativeRustBridge
 import com.example.ui.theme.*
 
 /**
@@ -46,6 +48,7 @@ fun X86AssemblyEditor(
     onToggleBreakpoint: ((Int) -> Unit)? = null,
     showLineNumbers: Boolean = true,
     showQuickToolbar: Boolean = true,
+    architecture: Architecture = Architecture.X86,
     height: Dp = 260.dp,
     fontSize: TextUnit = 13.sp,
     lineHeight: TextUnit = 22.sp,
@@ -67,6 +70,7 @@ fun X86AssemblyEditor(
     }
 
     var showLegendDialog by remember { mutableStateOf(false) }
+    var showOpcodeHex by remember { mutableStateOf(false) }
 
     fun insertTextAtCursor(snippet: String) {
         val currentText = textFieldValue.text
@@ -87,22 +91,33 @@ fun X86AssemblyEditor(
     val visualTransformation = remember(theme) {
         X86SyntaxHighlighter.visualTransformation(theme)
     }
+    val diagnostics = remember(value, architecture) {
+        AssemblyLinter.analyze(value, architecture)
+    }
+
+    // Dedicated high-contrast dark-slate IDE surface so DarkTerminalTheme stays legible
+    val editorBg = Color(0xFF0F172A)
+    val editorBar = Color(0xFF1E293B)
+    val editorBorder = Color(0xFF334155)
+    val editorMuted = Color(0xFF94A3B8)
+    val editorAccent = Color(0xFF38BDF8)
 
     Card(
         modifier = modifier
             .fillMaxWidth()
             .testTag("x86_assembly_editor"),
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = TerminalBlack),
-        border = BorderStroke(1.dp, TerminalLightGray)
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = editorBg),
+        border = BorderStroke(1.dp, editorBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // --- TOP STATUS BAR ---
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(TerminalDarkGray)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .background(editorBar)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -110,12 +125,18 @@ fun X86AssemblyEditor(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .background(CyberCyan.copy(alpha = 0.15f))
+                            .background(editorAccent.copy(alpha = 0.16f))
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
+                        val badgeText = when (architecture) {
+                            Architecture.X86 -> "x86 INTEL ASM"
+                            Architecture.ARM -> "ARMv7 ASM"
+                            Architecture.OS_DEV -> "OS / BOOT ASM"
+                            Architecture.GPU_DEV -> "GPU SIMT ASM"
+                        }
                         Text(
-                            text = "x86 INTEL ASM",
-                            color = CyberCyan,
+                            text = badgeText,
+                            color = editorAccent,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace
@@ -127,13 +148,34 @@ fun X86AssemblyEditor(
                     val lineCount = value.lines().size.coerceAtLeast(1)
                     Text(
                         text = "$lineCount lines | ${value.length} chars",
-                        color = MutedText,
+                        color = editorMuted,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace
                     )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // Opcode Hex Preview toggle (Rust)
+                    if (architecture == Architecture.X86) {
+                        Surface(
+                            color = if (showOpcodeHex) editorAccent.copy(alpha = 0.22f) else editorBg,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(1.dp, if (showOpcodeHex) editorAccent else editorBorder),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable { showOpcodeHex = !showOpcodeHex }
+                        ) {
+                            Text(
+                                text = "HEX",
+                                color = if (showOpcodeHex) editorAccent else editorMuted,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
                     // Syntax Legend helper button
                     IconButton(
                         onClick = { showLegendDialog = true },
@@ -183,14 +225,14 @@ fun X86AssemblyEditor(
                 }
             }
 
-            HorizontalDivider(color = TerminalLightGray, thickness = 1.dp)
+            HorizontalDivider(color = editorBorder, thickness = 1.dp)
 
             // --- EDITOR WORKSPACE (LINE NUMBERS + TEXT FIELD) ---
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(height)
-                    .background(TerminalBlack)
+                    .background(editorBg)
             ) {
                 val scrollState = rememberScrollState()
 
@@ -207,7 +249,7 @@ fun X86AssemblyEditor(
                         Column(
                             modifier = Modifier
                                 .width(46.dp)
-                                .background(TerminalDarkGray)
+                                .background(editorBar)
                                 .padding(vertical = 10.dp)
                                 .testTag("x86_line_gutter"),
                             horizontalAlignment = Alignment.CenterHorizontally
@@ -312,25 +354,102 @@ fun X86AssemblyEditor(
                                 .testTag("x86_code_textfield")
                         )
                     }
+
+                    // Optional Machine-Code Hex Preview Column (Rust / Fallback)
+                    if (showOpcodeHex && architecture == Architecture.X86) {
+                        Column(
+                            modifier = Modifier
+                                .width(68.dp)
+                                .background(editorBar.copy(alpha = 0.7f))
+                                .padding(vertical = 10.dp, horizontal = 6.dp),
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            linesList.forEach { line ->
+                                val hex = NativeRustBridge.assemblePreviewHex(line)
+                                Box(
+                                    modifier = Modifier.height(22.dp),
+                                    contentAlignment = Alignment.CenterEnd
+                                ) {
+                                    Text(
+                                        text = hex,
+                                        color = Color(0xFFCE93D8),
+                                        fontSize = 10.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- LIVE DIAGNOSTICS BAR ---
+            if (diagnostics.isNotEmpty()) {
+                val firstDiag = diagnostics.first()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            if (firstDiag.isError) BrightPink.copy(alpha = 0.14f)
+                            else AlertOrange.copy(alpha = 0.14f)
+                        )
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (firstDiag.isError) Icons.Default.ErrorOutline else Icons.Default.WarningAmber,
+                        contentDescription = "Diagnostic",
+                        tint = if (firstDiag.isError) BrightPink else AlertOrange,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (diagnostics.size > 1) {
+                            "${firstDiag.message} (+${diagnostics.size - 1} more)"
+                        } else {
+                            firstDiag.message
+                        },
+                        color = if (firstDiag.isError) BrightPink else AlertOrange,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
                 }
             }
 
             // --- BOTTOM QUICK INPUT TOOLBAR ---
             if (showQuickToolbar && !readOnly) {
-                HorizontalDivider(color = TerminalLightGray, thickness = 1.dp)
+                HorizontalDivider(color = editorBorder, thickness = 1.dp)
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(TerminalDarkGray)
+                        .background(editorBar)
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
-                    val quickSnippets = listOf(
-                        "MOV", "ADD", "SUB", "CMP", "JMP", "JE", "JNE",
-                        "XOR", "PUSH", "POP", "LEA", "RET",
-                        "EAX", "EBX", "ECX", "EDX",
-                        ",", "[", "]", "0x", ";"
-                    )
+                    val quickSnippets = when (architecture) {
+                        Architecture.X86 -> listOf(
+                            "MOV", "ADD", "SUB", "CMP", "JMP", "JE", "JNE",
+                            "XOR", "PUSH", "POP", "LEA", "RET",
+                            "EAX", "EBX", "ECX", "EDX",
+                            ",", "[", "]", "0x", ";"
+                        )
+                        Architecture.ARM -> listOf(
+                            "MOV", "ADD", "SUB", "SUBS", "CMP", "LDR", "STR",
+                            "B", "BEQ", "BNE", "BL", "HLT",
+                            "R0", "R1", "R2", "R3",
+                            ",", "#", "[", "]", ";"
+                        )
+                        Architecture.OS_DEV -> listOf(
+                            "ORG", "MOV", "INT", "CLI", "STI", "HLT",
+                            "AX", "BX", "CX", "DX", "CR0",
+                            ",", "0x", "[", "]", ";"
+                        )
+                        Architecture.GPU_DEV -> listOf(
+                            "MOV", "VADD", "VMUL", "VDRAW", "HLT",
+                            "V0", "V1", "V2", "V3", "S0", "S1",
+                            ",", "#", ";"
+                        )
+                    }
 
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),

@@ -24,6 +24,7 @@ data class CpuState(
 
     // OS / Kernel State
     val biosTerminal: List<String> = listOf("BIOS v1.0.0 Booting...", "Checking Floppy Drive..."),
+    val consoleOutput: List<String> = emptyList(),
     val realMode: Boolean = true,
     val interruptsEnabled: Boolean = true,
     val cr0ProtectedBit: Boolean = false
@@ -143,6 +144,7 @@ object AssemblySimulator {
         val flags = state.flags.toMutableMap()
         var explanation = ""
         var targetIp = nextIp
+        var consoleOutput = state.consoleOutput
 
         val isDestMem = isMemoryOperand(operands.getOrNull(0) ?: "")
         val isSrcMem = isMemoryOperand(operands.getOrNull(1) ?: "")
@@ -359,6 +361,19 @@ object AssemblySimulator {
                     }
                 }
             }
+            "INT" -> {
+                val vec = operands.firstOrNull()?.uppercase() ?: "0x80"
+                val eaxVal = regs["EAX"] ?: 0
+                val ebxVal = regs["EBX"] ?: 0
+                val ecxVal = regs["ECX"] ?: 0
+                val outLine = when {
+                    vec.contains("80") && eaxVal == 1 -> "sys_exit($ebxVal)"
+                    vec.contains("80") && eaxVal == 4 -> "sys_write[fd=$ebxVal]: ${memory[ecxVal] ?: ecxVal}"
+                    else -> "INT $vec (EAX=$eaxVal)"
+                }
+                consoleOutput = consoleOutput + outLine
+                explanation = "SYSCALL: $outLine"
+            }
             else -> {
                 explanation = "$opcode: Instruction simulated successfully. Registers updated."
             }
@@ -373,6 +388,7 @@ object AssemblySimulator {
             memory = memory,
             stack = stack,
             flags = flags,
+            consoleOutput = consoleOutput,
             explanation = explanation
         )
     }
@@ -546,6 +562,7 @@ object AssemblySimulator {
         val flags = state.flags.toMutableMap()
         var explanation = ""
         var targetIp = nextIp
+        var consoleOutput = state.consoleOutput
 
         when (opcode) {
             "MOV" -> {

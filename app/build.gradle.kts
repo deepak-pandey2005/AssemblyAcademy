@@ -12,6 +12,7 @@ plugins {
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
+  ndkVersion = "29.0.13846066"
 
   defaultConfig {
     applicationId = "com.aistudio.assemblytutor.axpkqd"
@@ -55,6 +56,22 @@ android {
   buildFeatures {
     compose = true
     buildConfig = true
+  }
+  val sdkDirProp = file("${rootDir}/local.properties").takeIf { it.exists() }
+    ?.readLines()
+    ?.firstOrNull { it.startsWith("sdk.dir=") }
+    ?.substringAfter("sdk.dir=")
+    ?.trim()
+  val hasValidNdk = sdkDirProp != null &&
+    file("$sdkDirProp/ndk/29.0.13846066/source.properties").exists()
+  val hasSdkCmake = sdkDirProp != null &&
+    file("$sdkDirProp/cmake").let { it.exists() && (it.listFiles()?.isNotEmpty() == true) }
+  if (hasValidNdk && hasSdkCmake) {
+    externalNativeBuild {
+      cmake {
+        path = file("src/main/cpp/CMakeLists.txt")
+      }
+    }
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
 }
