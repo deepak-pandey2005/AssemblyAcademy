@@ -393,15 +393,68 @@ object AssemblySimulator {
                     }
                 }
             }
+            "CALL" -> {
+                if (operands.isNotEmpty()) {
+                    val returnIp = nextIp
+                    stack.add(returnIp)
+                    val newEsp = (regs["ESP"] ?: 1000) - 4
+                    setRegisterValue(regs, "ESP", newEsp)
+                    memory[newEsp] = returnIp
+                    targetIp = resolveJumpTarget(operands[0], codeLines, nextIp)
+                    explanation = "CALL ${operands[0]}: Pushed return line ${returnIp + 1} onto stack (ESP=$newEsp), jumped to line ${targetIp + 1}."
+                }
+            }
+            "RET" -> {
+                if (stack.isNotEmpty()) {
+                    val retIp = stack.removeAt(stack.lastIndex)
+                    val newEsp = (regs["ESP"] ?: 1000) + 4
+                    setRegisterValue(regs, "ESP", newEsp)
+                    targetIp = retIp
+                    explanation = "RET: Popped return address, resuming at line ${retIp + 1} (ESP=$newEsp)."
+                } else {
+                    targetIp = codeLines.size
+                    explanation = "RET: Stack empty — subroutine/program finished."
+                }
+            }
+            "HLT" -> {
+                targetIp = codeLines.size
+                explanation = "HLT: Processor halted."
+            }
             "INT" -> {
                 val vec = operands.firstOrNull()?.uppercase() ?: "0x80"
                 val eaxVal = regs["EAX"] ?: 0
                 val ebxVal = regs["EBX"] ?: 0
                 val ecxVal = regs["ECX"] ?: 0
+                val edxVal = regs["EDX"] ?: 0
                 val outLine = when {
-                    vec.contains("80") && eaxVal == 1 -> "sys_exit($ebxVal)"
-                    vec.contains("80") && eaxVal == 4 -> "sys_write[fd=$ebxVal]: ${memory[ecxVal] ?: ecxVal}"
+                    vec.contains("80") && eaxVal == 1 -> {
+                        targetIp = codeLines.size
+                        "sys_exit($ebxVal)"
+                    }
+                    vec.contains("80") && eaxVal == 4 -> {
+                        val text = readAsciiFromMemory(memory, ecxVal, edxVal)
+                        "sys_write[fd=$ebxVal]: $text"
+                    }
                     else -> "INT $vec (EAX=$eaxVal)"
+                }
+                consoleOutput = consoleOutput + outLine
+                explanation = "SYSCALL: $outLine"
+            }
+            "SYSCALL" -> {
+                val raxVal = regs["RAX"] ?: regs["EAX"] ?: 0
+                val rdiVal = regs["RDI"] ?: regs["EDI"] ?: 0
+                val rsiVal = regs["RSI"] ?: regs["ESI"] ?: 0
+                val rdxVal = regs["RDX"] ?: regs["EDX"] ?: 0
+                val outLine = when (raxVal) {
+                    60 -> {
+                        targetIp = codeLines.size
+                        "sys_exit($rdiVal)"
+                    }
+                    1 -> {
+                        val text = readAsciiFromMemory(memory, rsiVal, rdxVal)
+                        "sys_write[fd=$rdiVal]: $text"
+                    }
+                    else -> "SYSCALL(RAX=$raxVal)"
                 }
                 consoleOutput = consoleOutput + outLine
                 explanation = "SYSCALL: $outLine"
@@ -423,6 +476,29 @@ object AssemblySimulator {
             consoleOutput = consoleOutput,
             explanation = explanation
         )
+    }
+
+    private fun readAsciiFromMemory(
+        memory: Map<Int, Int>,
+        startAddr: Int,
+        requestedLen: Int
+    ): String {
+        val limit = if (requestedLen > 0) requestedLen.coerceAtMost(256) else 64
+        val sb = StringBuilder()
+        for (i in 0 until limit) {
+            val addr = startAddr + i
+            val aligned = Math.floorDiv(addr, 4) * 4
+            val byteOffset = Math.floorMod(addr, 4)
+            val word = memory[aligned] ?: 0
+            val byteVal = (word ushr (byteOffset * 8)) and 0xFF
+            if (byteVal == 0) break
+            if (byteVal in 32..126 || byteVal == 10 || byteVal == 9) {
+                sb.append(byteVal.toChar())
+            } else {
+                break
+            }
+        }
+        return if (sb.isNotEmpty()) "\"$sb\"" else "${memory[startAddr] ?: startAddr}"
     }
 
     private fun isMemoryOperand(op: String): Boolean {
