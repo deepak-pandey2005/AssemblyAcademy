@@ -14,7 +14,12 @@ import com.example.model.Topic
 import com.example.network.GeminiService
 import com.example.simulator.AssemblySimulator
 import com.example.simulator.CpuState
+import com.example.simulator.DebugSnapshot
 import com.example.simulator.NativeX86Bridge
+import com.example.simulator.RegisterDelta
+import com.example.simulator.TimeTravelDebugger
+import com.example.simulator.WatchCondition
+import com.example.simulator.Watchpoint
 import com.example.simulator.X86RegisterStateManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -76,10 +81,10 @@ class AssemblyViewModel(application: Application) : AndroidViewModel(application
     private val _playgroundCode = MutableStateFlow("")
     val playgroundCode: StateFlow<String> = _playgroundCode.asStateFlow()
 
-    private val _cpuState = MutableStateFlow(AssemblySimulator.createInitialState(Architecture.X86))
-    val cpuState: StateFlow<CpuState> = _cpuState.asStateFlow()
+    private val debugger = TimeTravelDebugger(maxHistorySize = 100)
 
-    private val cpuHistory = mutableListOf<CpuState>()
+    private val _cpuState = MutableStateFlow(debugger.currentSnapshot.cpuState)
+    val cpuState: StateFlow<CpuState> = _cpuState.asStateFlow()
 
     // Real-time register monitoring tracking
     data class RegisterChange(
@@ -105,6 +110,12 @@ class AssemblyViewModel(application: Application) : AndroidViewModel(application
     private val _registerHistory = MutableStateFlow<List<RegisterChange>>(emptyList())
     val registerHistory: StateFlow<List<RegisterChange>> = _registerHistory.asStateFlow()
 
+    private val _canStepBackward = MutableStateFlow(false)
+    val canStepBackward: StateFlow<Boolean> = _canStepBackward.asStateFlow()
+
+    private val _historyDepth = MutableStateFlow(0)
+    val historyDepth: StateFlow<Int> = _historyDepth.asStateFlow()
+
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
@@ -112,6 +123,12 @@ class AssemblyViewModel(application: Application) : AndroidViewModel(application
 
     private val _breakpoints = MutableStateFlow<Set<Int>>(emptySet())
     val breakpoints: StateFlow<Set<Int>> = _breakpoints.asStateFlow()
+
+    private val _watchpoints = MutableStateFlow<List<Watchpoint>>(emptyList())
+    val watchpoints: StateFlow<List<Watchpoint>> = _watchpoints.asStateFlow()
+
+    private val _lastPauseReason = MutableStateFlow<String?>(null)
+    val lastPauseReason: StateFlow<String?> = _lastPauseReason.asStateFlow()
 
     // --- AI Tutor States ---
     private val _aiTutorLoading = MutableStateFlow(false)
@@ -151,29 +168,59 @@ class AssemblyViewModel(application: Application) : AndroidViewModel(application
 
     // --- SIMULATOR CONTROLS ---
 
+    private fun syncFlowsFromDebugger() {
+        val snap = debugger.currentSnapshot
+        _previousRegisters.value = snap.previousRegisters
+        _modifiedRegisters.value = snap.modifiedRegisters
+        _previousMemory.value = snap.previousMemory
+        _modifiedMemoryAddresses.value = snap.modifiedMemoryAddresses
+        _registerHistory.value = debugger.registerHistory.map {
+            RegisterChange(
+                regName = it.regName,
+                oldValue = it.oldValue,
+                newValue = it.newValue,
+                stepIndex = it.stepIndex,
+                instruction = it.instruction
+            )
+        }
+        _canStepBackward.value = debugger.canStepBackward
+        _historyDepth.value = debugger.historyDepth
+        _cpuState.value = snap.cpuState
+        x86StateManager.syncFromMap(
+            snap.cpuState.registers,
+            snap.cpuState.flags,
+            snap.cpuState.memory,
+            snap.modifiedMemoryAddresses
+        )
+    }
+
     fun resetCpu(arch: Architecture = _selectedArchitecture.value) {
         stopPlayback()
-        cpuHistory.clear()
-        _previousRegisters.value = emptyMap()
-        _modifiedRegisters.value = emptySet()
-        _registerHistory.value = emptyList()
-        _previousMemory.value = emptyMap()
-        _modifiedMemoryAddresses.value = emptySet()
-        _cpuState.value = AssemblySimulator.createInitialState(arch)
-        x86StateManager.syncFromMap(_cpuState.value.registers, _cpuState.value.flags, _cpuState.value.memory, emptySet())
+        debugger.reset(arch)
+        _lastPauseReason.value = null
+        syncFlowsFromDebugger()
     }
 
     fun toggleBreakpoint(lineIndex: Int) {
-        val current = _breakpoints.value
-        _breakpoints.value = if (current.contains(lineIndex)) {
-            current - lineIndex
-        } else {
-            current + lineIndex
-        }
+        _breakpoints.value = debugger.toggleBreakpoint(lineIndex)
     }
 
     fun clearBreakpoints() {
+        debugger.clearBreakpoints()
         _breakpoints.value = emptySet()
+    }
+
+    fun addWatchpoint(register: String, condition: WatchCondition, targetValue: Int? = null) {
+        _watchpoints.value = debugger.addWatchpoint(Watchpoint(register, condition, targetValue))
+    }
+
+    fun removeWatchpoint(watchpoint: Watchpoint) {
+        _watchpoints.value = debugger.removeWatchpoint(watchpoint)
+    }
+
+    fun clearWatchpoints() {
+        debugger.clearWatchpoints()
+        _watchpoints.value = emptyList()
     }
 
     fun clearRegisterHistory() {
@@ -185,53 +232,80 @@ class AssemblyViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateRegisterValue(regName: String, value: Int) {
-        val currentRegs = _cpuState.value.registers.toMutableMap()
-        val oldVal = currentRegs[regName.uppercase()] ?: 0
-        currentRegs[regName.uppercase()] = value
-        
-        _previousRegisters.value = _cpuState.value.registers
-        _modifiedRegisters.value = setOf(regName.uppercase())
-        _registerHistory.value = (_registerHistory.value + RegisterChange(
-            regName = regName.uppercase(),
-            oldValue = oldVal,
-            newValue = value,
-            stepIndex = _cpuState.value.ip + 1,
-            instruction = "Manual Edit: $regName = $value"
-        )).takeLast(40)
+        val currentSnap = debugger.currentSnapshot
+        val currentRegs = currentSnap.cpuState.registers.toMutableMap()
+        val normalized = regName.uppercase()
+        val oldVal = currentRegs[normalized] ?: 0
+        currentRegs[normalized] = value
 
-        _cpuState.value = _cpuState.value.copy(
+        val updatedState = currentSnap.cpuState.copy(
             registers = currentRegs,
             explanation = "Manual Override: Register $regName updated to $value."
         )
+        debugger.updateCurrentSnapshot(
+            snapshot = currentSnap.copy(
+                cpuState = updatedState,
+                previousRegisters = currentSnap.cpuState.registers,
+                modifiedRegisters = setOf(normalized)
+            ),
+            extraRegisterDelta = RegisterDelta(
+                regName = normalized,
+                oldValue = oldVal,
+                newValue = value,
+                stepIndex = currentSnap.cpuState.ip + 1,
+                instruction = "Manual Edit: $regName = $value"
+            )
+        )
+        syncFlowsFromDebugger()
+    }
+
+    private fun applyManualMemoryUpdate(
+        updatedMemory: Map<Int, Int>,
+        modifiedAddrs: Set<Int>,
+        explanation: String
+    ) {
+        val currentSnap = debugger.currentSnapshot
+        val updatedState = currentSnap.cpuState.copy(
+            memory = updatedMemory,
+            explanation = explanation
+        )
+        debugger.updateCurrentSnapshot(
+            currentSnap.copy(
+                cpuState = updatedState,
+                previousMemory = currentSnap.cpuState.memory,
+                modifiedMemoryAddresses = modifiedAddrs
+            )
+        )
+        syncFlowsFromDebugger()
     }
 
     fun updateMemoryValue(address: Int, value: Int) {
-        val currentMem = _cpuState.value.memory.toMutableMap()
+        val currentMem = debugger.currentSnapshot.cpuState.memory.toMutableMap()
         currentMem[address] = value
-        _modifiedMemoryAddresses.value = setOf(address, address + 1, address + 2, address + 3)
-        _cpuState.value = _cpuState.value.copy(
-            memory = currentMem,
+        applyManualMemoryUpdate(
+            updatedMemory = currentMem,
+            modifiedAddrs = setOf(address, address + 1, address + 2, address + 3),
             explanation = "Manual Override: Memory address 0x${address.toString(16).uppercase()} updated to $value."
         )
     }
 
     fun updateMemoryByte(address: Int, byteVal: Int) {
-        val currentMem = _cpuState.value.memory.toMutableMap()
+        val currentMem = debugger.currentSnapshot.cpuState.memory.toMutableMap()
         val aligned = (address / 4) * 4
         val byteOffset = address - aligned
         val existingDword = currentMem[aligned] ?: 0
         val mask = (0xFF shl (byteOffset * 8)).inv()
         val newDword = (existingDword and mask) or ((byteVal and 0xFF) shl (byteOffset * 8))
         currentMem[aligned] = newDword
-        _modifiedMemoryAddresses.value = setOf(address, aligned)
-        _cpuState.value = _cpuState.value.copy(
-            memory = currentMem,
+        applyManualMemoryUpdate(
+            updatedMemory = currentMem,
+            modifiedAddrs = setOf(address, aligned),
             explanation = "Manual Override: Byte at 0x${address.toString(16).uppercase()} set to 0x${(byteVal and 0xFF).toString(16).uppercase().padStart(2, '0')}."
         )
     }
 
     fun updateMemoryString(startAddress: Int, text: String) {
-        val currentMem = _cpuState.value.memory.toMutableMap()
+        val currentMem = debugger.currentSnapshot.cpuState.memory.toMutableMap()
         val modifiedAddrs = mutableSetOf<Int>()
         val bytes = text.toByteArray(Charsets.US_ASCII)
         for (i in bytes.indices) {
@@ -245,86 +319,37 @@ class AssemblyViewModel(application: Application) : AndroidViewModel(application
             modifiedAddrs.add(addr)
             modifiedAddrs.add(aligned)
         }
-        _modifiedMemoryAddresses.value = modifiedAddrs
-        _cpuState.value = _cpuState.value.copy(
-            memory = currentMem,
+        applyManualMemoryUpdate(
+            updatedMemory = currentMem,
+            modifiedAddrs = modifiedAddrs,
             explanation = "Manual Override: Injected string \"$text\" at 0x${startAddress.toString(16).uppercase()}."
         )
     }
 
     fun clearMemory() {
-        _modifiedMemoryAddresses.value = emptySet()
-        _cpuState.value = _cpuState.value.copy(
-            memory = emptyMap(),
+        applyManualMemoryUpdate(
+            updatedMemory = emptyMap(),
+            modifiedAddrs = emptySet(),
             explanation = "RAM cleared: All memory addresses reset to 0x00."
         )
     }
 
     fun resetMemoryDefaults(arch: Architecture = _selectedArchitecture.value) {
         val defaultState = AssemblySimulator.createInitialState(arch)
-        _modifiedMemoryAddresses.value = defaultState.memory.keys
-        _cpuState.value = _cpuState.value.copy(
-            memory = defaultState.memory,
+        applyManualMemoryUpdate(
+            updatedMemory = defaultState.memory,
+            modifiedAddrs = defaultState.memory.keys,
             explanation = "RAM restored to architecture default template."
         )
     }
 
     fun stepForward() {
         val lines = _playgroundCode.value.lines()
-        val currentState = _cpuState.value
-        
-        // Add to history
-        cpuHistory.add(currentState)
-        if (cpuHistory.size > 50) {
-            cpuHistory.removeAt(0) // Cap history buffer
+        val outcome = debugger.stepForward(lines)
+        _lastPauseReason.value = outcome.triggeredWatchpoint?.let {
+            "Watchpoint triggered: ${it.label()}"
         }
-
-        val nextState = AssemblySimulator.executeStep(currentState, lines)
-        
-        // Real-time register change detection
-        val changedRegs = mutableSetOf<String>()
-        val currentLineCode = lines.getOrNull(currentState.ip)?.trim() ?: ""
-        val newChanges = mutableListOf<RegisterChange>()
-
-        nextState.registers.forEach { (reg, newVal) ->
-            val oldVal = currentState.registers[reg] ?: 0
-            if (oldVal != newVal) {
-                changedRegs.add(reg)
-                newChanges.add(
-                    RegisterChange(
-                        regName = reg,
-                        oldValue = oldVal,
-                        newValue = newVal,
-                        stepIndex = currentState.ip + 1,
-                        instruction = currentLineCode
-                    )
-                )
-            }
-        }
-
-        // Real-time memory change detection
-        val changedMem = mutableSetOf<Int>()
-        nextState.memory.forEach { (addr, newVal) ->
-            val oldVal = currentState.memory[addr]
-            if (oldVal != newVal) {
-                changedMem.add(addr)
-                changedMem.add(addr + 1)
-                changedMem.add(addr + 2)
-                changedMem.add(addr + 3)
-            }
-        }
-
-        _previousRegisters.value = currentState.registers
-        _modifiedRegisters.value = changedRegs
-        if (newChanges.isNotEmpty()) {
-            _registerHistory.value = (_registerHistory.value + newChanges).takeLast(40)
-        }
-
-        _previousMemory.value = currentState.memory
-        _modifiedMemoryAddresses.value = changedMem
-
-        _cpuState.value = nextState
-        x86StateManager.syncFromMap(nextState.registers, nextState.flags, nextState.memory, changedMem)
+        syncFlowsFromDebugger()
 
         // Record execution count in stats
         viewModelScope.launch {
@@ -334,30 +359,49 @@ class AssemblyViewModel(application: Application) : AndroidViewModel(application
 
     fun syncFromX86StateManager() {
         val snapshot = x86StateManager.state.value
-        val currentRegs = _cpuState.value.registers.toMutableMap()
+        val currentSnap = debugger.currentSnapshot
+        val currentRegs = currentSnap.cpuState.registers.toMutableMap()
         currentRegs.putAll(snapshot.toSimulatorMap())
-        _cpuState.value = _cpuState.value.copy(
+        val updatedState = currentSnap.cpuState.copy(
             registers = currentRegs,
             flags = snapshot.toFlagsMap(),
             memory = snapshot.memory
         )
-        if (snapshot.modifiedMemoryAddresses.isNotEmpty()) {
-            _modifiedMemoryAddresses.value = snapshot.modifiedMemoryAddresses
-        }
+        debugger.updateCurrentSnapshot(
+            currentSnap.copy(
+                cpuState = updatedState,
+                modifiedMemoryAddresses = if (snapshot.modifiedMemoryAddresses.isNotEmpty()) {
+                    snapshot.modifiedMemoryAddresses
+                } else {
+                    currentSnap.modifiedMemoryAddresses
+                }
+            )
+        )
+        syncFlowsFromDebugger()
     }
 
     fun stepBackward() {
-        if (cpuHistory.isNotEmpty()) {
-            val prevState = cpuHistory.removeAt(cpuHistory.size - 1)
-            val changedRegs = mutableSetOf<String>()
-            _cpuState.value.registers.forEach { (reg, currentVal) ->
-                if ((prevState.registers[reg] ?: 0) != currentVal) {
-                    changedRegs.add(reg)
-                }
+        stopPlayback()
+        if (debugger.stepBackward() != null) {
+            _lastPauseReason.value = null
+            syncFlowsFromDebugger()
+        }
+    }
+
+    /**
+     * Fast-forwards execution until a breakpoint, watchpoint, or program end is reached.
+     */
+    fun runToBreakpoint() {
+        stopPlayback()
+        val lines = _playgroundCode.value.lines()
+        val result = debugger.runUntilPause(lines)
+        _lastPauseReason.value = result.message
+        syncFlowsFromDebugger()
+
+        if (result.stepsExecuted > 0) {
+            viewModelScope.launch {
+                repository.recordExecution(result.stepsExecuted)
             }
-            _previousRegisters.value = _cpuState.value.registers
-            _modifiedRegisters.value = changedRegs
-            _cpuState.value = prevState
         }
     }
 
@@ -371,15 +415,21 @@ class AssemblyViewModel(application: Application) : AndroidViewModel(application
 
     private fun startPlayback() {
         _isPlaying.value = true
+        _lastPauseReason.value = null
         playJob = viewModelScope.launch {
             val lines = _playgroundCode.value.lines()
             var firstStep = true
             while (_isPlaying.value) {
-                val currentState = _cpuState.value
+                val currentState = debugger.currentSnapshot.cpuState
                 if (!firstStep && _breakpoints.value.contains(currentState.ip)) {
-                    _cpuState.value = currentState.copy(
-                        explanation = "⏸ Paused at Breakpoint on Line ${currentState.ip + 1}."
+                    val msg = "Paused at Breakpoint on Line ${currentState.ip + 1}."
+                    debugger.updateCurrentSnapshot(
+                        debugger.currentSnapshot.copy(
+                            cpuState = currentState.copy(explanation = "⏸ $msg")
+                        )
                     )
+                    _lastPauseReason.value = msg
+                    syncFlowsFromDebugger()
                     stopPlayback()
                     break
                 }
@@ -389,7 +439,25 @@ class AssemblyViewModel(application: Application) : AndroidViewModel(application
                     stopPlayback()
                     break
                 }
-                stepForward()
+                val outcome = debugger.stepForward(lines)
+                syncFlowsFromDebugger()
+                viewModelScope.launch {
+                    repository.recordExecution(1)
+                }
+
+                val wp = outcome.triggeredWatchpoint
+                if (wp != null) {
+                    val msg = "Watchpoint triggered: ${wp.label()}"
+                    debugger.updateCurrentSnapshot(
+                        debugger.currentSnapshot.copy(
+                            cpuState = debugger.currentSnapshot.cpuState.copy(explanation = "👁 $msg")
+                        )
+                    )
+                    _lastPauseReason.value = msg
+                    syncFlowsFromDebugger()
+                    stopPlayback()
+                    break
+                }
                 delay(1200) // 1.2 seconds execution interval per line
             }
         }

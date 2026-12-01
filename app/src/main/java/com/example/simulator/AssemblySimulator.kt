@@ -82,6 +82,14 @@ object AssemblySimulator {
             )
         }
 
+        if (cleanLine.endsWith(":") && !cleanLine.contains(" ")) {
+            val labelName = cleanLine.dropLast(1)
+            return state.copy(
+                ip = state.ip + 1,
+                explanation = "Label '$labelName' reached."
+            )
+        }
+
         // Parse token
         val tokens = tokenize(cleanLine)
         if (tokens.isEmpty()) {
@@ -98,7 +106,7 @@ object AssemblySimulator {
 
         try {
             return when (state.architecture) {
-                Architecture.X86 -> executeX86(state, opcode, operands, nextIp)
+                Architecture.X86 -> executeX86(state, opcode, operands, nextIp, codeLines)
                 Architecture.ARM -> executeARM(state, opcode, operands, nextIp)
                 Architecture.OS_DEV -> executeOSDev(state, opcode, operands, nextIp)
                 Architecture.GPU_DEV -> executeGPUDev(state, opcode, operands, nextIp)
@@ -137,7 +145,29 @@ object AssemblySimulator {
     }
 
     // --- x86 ENGINE ---
-    private fun executeX86(state: CpuState, opcode: String, operands: List<String>, nextIp: Int): CpuState {
+    private fun resolveJumpTarget(
+        labelOrLine: String,
+        codeLines: List<String>,
+        fallbackIp: Int
+    ): Int {
+        val target = labelOrLine.trim().removeSuffix(":")
+        val labelIdx = codeLines.indexOfFirst { line ->
+            sanitizeCodeLine(line).equals("$target:", ignoreCase = true)
+        }
+        if (labelIdx != -1) return labelIdx
+        target.toIntOrNull()?.let { lineNum ->
+            if (lineNum in codeLines.indices) return lineNum
+        }
+        return fallbackIp
+    }
+
+    private fun executeX86(
+        state: CpuState,
+        opcode: String,
+        operands: List<String>,
+        nextIp: Int,
+        codeLines: List<String> = emptyList()
+    ): CpuState {
         val regs = state.registers.toMutableMap()
         val memory = state.memory.toMutableMap()
         val stack = state.stack.toMutableList()
@@ -325,22 +355,24 @@ object AssemblySimulator {
             }
             "JMP" -> {
                 if (operands.isNotEmpty()) {
-                    explanation = "JMP: Unconditional jump executed."
-                    targetIp = (targetIp + 1) % 6
+                    targetIp = resolveJumpTarget(operands[0], codeLines, (targetIp + 1) % 6)
+                    explanation = "JMP ${operands[0]}: Unconditional jump to line ${targetIp + 1}."
                 }
             }
             "JE", "JZ" -> {
                 if (state.flags["ZF"] == true) {
-                    explanation = "JE: Jump taken (Zero Flag is 1)."
-                    targetIp = (targetIp + 2) % 6
+                    val fallback = (targetIp + 2) % 6
+                    targetIp = if (operands.isNotEmpty()) resolveJumpTarget(operands[0], codeLines, fallback) else fallback
+                    explanation = "JE: Jump taken to line ${targetIp + 1} (Zero Flag is 1)."
                 } else {
                     explanation = "JE: Jump not taken (Zero Flag is 0)."
                 }
             }
             "JNE", "JNZ" -> {
                 if (state.flags["ZF"] == false) {
-                    explanation = "JNE: Jump taken (Zero Flag is 0)."
-                    targetIp = (targetIp + 1) % 6
+                    val fallback = (targetIp + 1) % 6
+                    targetIp = if (operands.isNotEmpty()) resolveJumpTarget(operands[0], codeLines, fallback) else fallback
+                    explanation = "JNE: Jump taken to line ${targetIp + 1} (Zero Flag is 0)."
                 } else {
                     explanation = "JNE: Jump not taken (Zero Flag is 1)."
                 }

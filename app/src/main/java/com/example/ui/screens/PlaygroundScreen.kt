@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.Architecture
+import com.example.simulator.WatchCondition
 import com.example.ui.editor.X86AssemblyEditor
 import com.example.ui.theme.*
 import com.example.viewmodel.AssemblyViewModel
@@ -45,12 +46,20 @@ fun PlaygroundScreen(
     val cpuState by viewModel.cpuState.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
     val breakpoints by viewModel.breakpoints.collectAsState()
+    val canStepBackward by viewModel.canStepBackward.collectAsState()
+    val historyDepth by viewModel.historyDepth.collectAsState()
+    val watchpoints by viewModel.watchpoints.collectAsState()
+    val lastPauseReason by viewModel.lastPauseReason.collectAsState()
     
     val aiLoading by viewModel.aiTutorLoading.collectAsState()
     val aiResponse by viewModel.aiTutorResponse.collectAsState()
 
     var showSaveDialog by remember { mutableStateOf(false) }
     var programTitle by remember { mutableStateOf("") }
+    var showWatchpointDialog by remember { mutableStateOf(false) }
+    var watchReg by remember { mutableStateOf("EAX") }
+    var watchCondition by remember { mutableStateOf(WatchCondition.EQUALS) }
+    var watchValueText by remember { mutableStateOf("15") }
     
     var editingRegisterName by remember { mutableStateOf<String?>(null) }
     var editingRegisterValue by remember { mutableStateOf("") }
@@ -195,11 +204,24 @@ fun PlaygroundScreen(
                     Text("RESET", color = BrightPink, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                 }
 
-                // ◀ Backward
-                TextButton(onClick = { viewModel.stepBackward() }) {
-                    Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Back", tint = CyberCyan, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("UNDO", color = CyberCyan, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                // ◀ Backward (Time-Travel Undo)
+                TextButton(
+                    onClick = { viewModel.stepBackward() },
+                    enabled = canStepBackward && !isPlaying
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Undo,
+                        contentDescription = "Step Back",
+                        tint = if (canStepBackward && !isPlaying) CyberCyan else MutedText,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = if (historyDepth > 0) "UNDO($historyDepth)" else "UNDO",
+                        color = if (canStepBackward && !isPlaying) CyberCyan else MutedText,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
                 }
 
                 // ▶ Auto Loop Run
@@ -207,7 +229,7 @@ fun PlaygroundScreen(
                     onClick = { viewModel.togglePlay() },
                     colors = ButtonDefaults.buttonColors(containerColor = if (isPlaying) BrightPink else NeonGreen),
                     shape = RoundedCornerShape(4.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     modifier = Modifier.height(30.dp)
                 ) {
                     Icon(
@@ -226,11 +248,23 @@ fun PlaygroundScreen(
                     )
                 }
 
+                // ⏩ Fast-Forward to Breakpoint / Watchpoint
+                TextButton(onClick = { viewModel.runToBreakpoint() }, enabled = !isPlaying) {
+                    Icon(
+                        Icons.Default.FastForward,
+                        contentDescription = "Run to Breakpoint",
+                        tint = if (isPlaying) MutedText else AlertOrange,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text("JUMP", color = if (isPlaying) MutedText else AlertOrange, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                }
+
                 // ⏭ Step Forward
                 TextButton(onClick = { viewModel.stepForward() }, enabled = !isPlaying) {
-                    Icon(Icons.Default.SkipNext, contentDescription = "Step", tint = NeonGreen, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("STEP", color = if (isPlaying) MutedText else NeonGreen, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    Icon(Icons.Default.SkipNext, contentDescription = "Step", tint = if (isPlaying) MutedText else NeonGreen, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text("STEP", color = if (isPlaying) MutedText else NeonGreen, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                 }
 
                 // 🤖 Ask AI
@@ -238,12 +272,84 @@ fun PlaygroundScreen(
                     onClick = { viewModel.askAiToExplain() },
                     colors = ButtonDefaults.buttonColors(containerColor = TerminalLightGray),
                     shape = RoundedCornerShape(4.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier.height(30.dp)
                 ) {
                     Icon(Icons.Default.SmartToy, contentDescription = "AI", tint = CyberCyan, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("AI TUTOR", color = CyberCyan, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                    Text("AI", color = CyberCyan, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                }
+            }
+
+            // PANEL 2A: Breakpoints & Watchpoints Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(TerminalBlack.copy(alpha = 0.85f))
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "BPs: ${breakpoints.size}",
+                    color = if (breakpoints.isNotEmpty()) BrightPink else MutedText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+                if (breakpoints.isNotEmpty()) {
+                    Text(
+                        text = "CLEAR",
+                        color = BrightPink,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(BrightPink.copy(alpha = 0.15f))
+                            .clickable { viewModel.clearBreakpoints() }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+
+                watchpoints.forEach { wp ->
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(AlertOrange.copy(alpha = 0.15f))
+                            .clickable { viewModel.removeWatchpoint(wp) }
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "👁 ${wp.label()} ×",
+                            color = AlertOrange,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+
+                Text(
+                    text = "+ WATCH",
+                    color = CyberCyan,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(CyberCyan.copy(alpha = 0.15f))
+                        .clickable { showWatchpointDialog = true }
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+
+                if (lastPauseReason != null) {
+                    Text(
+                        text = "⏸ $lastPauseReason",
+                        color = NeonGreen,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
                 }
             }
 
@@ -718,6 +824,88 @@ fun PlaygroundScreen(
             },
             dismissButton = {
                 TextButton(onClick = { editingRegisterName = null }) {
+                    Text("CANCEL", color = BrightPink)
+                }
+            },
+            containerColor = TerminalDarkGray
+        )
+    }
+
+    if (showWatchpointDialog) {
+        AlertDialog(
+            onDismissRequest = { showWatchpointDialog = false },
+            title = {
+                Text(
+                    "ADD REGISTER WATCHPOINT",
+                    color = AlertOrange,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = watchReg,
+                        onValueChange = { watchReg = it.uppercase() },
+                        label = { Text("Register (e.g. EAX, ECX, R0)", color = MutedText, fontSize = 11.sp) },
+                        singleLine = true,
+                        textStyle = TextStyle(color = PureWhite, fontFamily = FontFamily.Monospace),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = CyberCyan,
+                            unfocusedBorderColor = TerminalLightGray,
+                            cursorColor = CyberCyan
+                        )
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        WatchCondition.entries.forEach { cond ->
+                            val selected = watchCondition == cond
+                            Text(
+                                text = cond.symbol,
+                                color = if (selected) TerminalBlack else PureWhite,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (selected) AlertOrange else TerminalLightGray)
+                                    .clickable { watchCondition = cond }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                    if (watchCondition != WatchCondition.ON_CHANGE) {
+                        OutlinedTextField(
+                            value = watchValueText,
+                            onValueChange = { watchValueText = it },
+                            label = { Text("Target Value (int)", color = MutedText, fontSize = 11.sp) },
+                            singleLine = true,
+                            textStyle = TextStyle(color = PureWhite, fontFamily = FontFamily.Monospace),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = CyberCyan,
+                                unfocusedBorderColor = TerminalLightGray,
+                                cursorColor = CyberCyan
+                            )
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val target = if (watchCondition == WatchCondition.ON_CHANGE) null else (watchValueText.toIntOrNull() ?: 0)
+                        if (watchReg.isNotBlank()) {
+                            viewModel.addWatchpoint(watchReg, watchCondition, target)
+                        }
+                        showWatchpointDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AlertOrange)
+                ) {
+                    Text("ADD WATCHPOINT", color = TerminalBlack, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showWatchpointDialog = false }) {
                     Text("CANCEL", color = BrightPink)
                 }
             },

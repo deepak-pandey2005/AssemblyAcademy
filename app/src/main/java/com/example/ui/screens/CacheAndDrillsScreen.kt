@@ -229,7 +229,7 @@ private fun SpeedDrillTab(viewModel: AssemblyViewModel) {
             timeLeft--
             if (timeLeft == 0) {
                 running = false
-                if (score > 0) viewModel.completeLesson("speed_drill", score * 20)
+                if (score > 0) viewModel.recordCurriculumCompletion("speed_drill", score * 20)
             }
         }
     }
